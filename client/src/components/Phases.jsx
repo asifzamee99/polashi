@@ -160,6 +160,7 @@ export function Vote({ state }) {
             You voted <b className={game.myVote ? 'nawab' : 'eic'}>{game.myVote ? 'Yes' : 'No'}</b>. Waiting for {count(waiting, 'more vote')}.
           </p>
         )}
+        <p className="muted">Nobody sees any vote until everyone has voted. Then all the names are shown at once.</p>
       </Panel>
       <Players state={state} note={(id) => (game.done.includes(id) ? 'Voted' : null)} />
     </>

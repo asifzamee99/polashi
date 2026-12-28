@@ -248,6 +248,45 @@ test('a dropped player comes back to the same role, vote and seat', async () => 
   [...clients, back, late].forEach((c) => c.socket.close());
 });
 
+test('votes are revealed together, even when the majority was reached long before', async () => {
+  const { clients } = await table(7);
+  const [host] = clients;
+  await host.send('host:start');
+  await host.until((s) => s.phase === 'reveal');
+  await host.send('host:forceReady');
+  const s = await host.until((x) => x.phase === 'propose');
+  const boss = clients.find((c) => c.state.me === s.game.senapatiId);
+  await boss.send('game:propose', { team: s.game.order.slice(0, 2) });
+  for (const c of clients) await c.until((x) => x.phase === 'vote');
+
+  // Four yes votes settle it for seven players. The game must not let on.
+  const cast = [true, true, true, true, false, false, false];
+  for (let i = 0; i < 6; i++) {
+    await clients[i].send('game:vote', { approve: cast[i], turn: '1.1' });
+    await new Promise((r) => setTimeout(r, 40));
+    clients.forEach((c, k) => {
+      const { game, phase } = c.state;
+      assert.equal(phase, 'vote', 'nothing ends early');
+      assert.equal(game.proposals.length, 0);
+      assert.equal(game.myVote, k <= i ? cast[k] : null, 'only my own vote is on my screen');
+      // The shared part says who has voted, and never how.
+      const { my, myVote, done, ...rest } = game;
+      assert.ok(done.every((id) => typeof id === 'string'));
+      assert.doesNotMatch(JSON.stringify(rest), /approve|"votes"|"yes"|"no"/);
+    });
+  }
+  const arrived = clients.map((c) => c.until((x) => x.phase === 'voteResult').then(() => performance.now()));
+  await clients[6].send('game:vote', { approve: false, turn: '1.1' });
+  const times = await Promise.all(arrived);
+  assert.ok(Math.max(...times) - Math.min(...times) < 100, 'everyone is sent the result together');
+  for (const c of clients) {
+    const { votes, yes, no } = c.state.game.proposals[0];
+    assert.deepEqual([yes, no], [4, 3]);
+    clients.forEach((x, k) => assert.equal(votes[x.state.me], cast[k]));
+  }
+  clients.forEach((c) => c.socket.close());
+});
+
 test('host tools: kick, handover, absent Senapati, and only for the host', async () => {
   const { clients, code } = await table(6);
   const [host, b, c] = clients;
