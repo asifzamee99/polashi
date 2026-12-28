@@ -12,8 +12,9 @@ const MAX_SDP = 80_000;
 
 const unavailable = () => new GameError('VOICE_DOWN', 'Voice chat is not answering. Try again in a moment.');
 
-export function createVoice({ appId, appSecret, api = API, maxMembers = 40, graceMs = GRACE_MS } = {}) {
-  const enabled = Boolean(appId && appSecret);
+export function createVoice({ appId, appSecret, meter, api = API, maxMembers = 40, graceMs = GRACE_MS } = {}) {
+  // No meter, no voice: without one nothing would stop it at the end of the free allowance.
+  const enabled = Boolean(appId && appSecret && meter?.enabled);
   const rooms = new WeakMap(); // room -> Map of player id -> member
   let total = 0;
 
@@ -74,6 +75,13 @@ export function createVoice({ appId, appSecret, api = API, maxMembers = 40, grac
 
   return {
     enabled,
+    usage: () => (enabled ? meter.status() : undefined),
+
+    /** While anyone is in a call: throws when the calls have to end. */
+    async check() {
+      if (enabled && total > 0) await meter.check();
+    },
+    inUse: (room) => membersOf(room).size > 0,
 
     /** What the whole room may know: who is in the call, and who is muted. */
     roster: (room) => ({
@@ -88,6 +96,8 @@ export function createVoice({ appId, appSecret, api = API, maxMembers = 40, grac
       if (!enabled) throw new GameError('NO_VOICE', 'Voice chat is not set up on this server.');
       checkSdp(sdp);
       if (typeof mid !== 'string' || mid.length > 16) throw new GameError('BAD_VOICE', 'Voice chat could not start in this browser.');
+      await meter.check();
+      if (!stillHere()) throw new GameError('NO_SEAT', 'You left the room.');
       const old = membersOf(room).get(playerId);
       if (old && old.socket && old.socket !== socket) old.socket.emit('voice:replaced');
       remove(room, playerId);

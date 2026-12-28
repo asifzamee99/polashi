@@ -5,6 +5,7 @@ import { send, socket, toast } from './net.js';
 
 const MIC = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
 const RETRIES = 5;
+const ALONE_MS = 3 * 60_000; // how long a call may outlive the game connection, which is what limits its cost
 const LOUD = 0.02; // above this level someone counts as talking
 
 let store = {
@@ -27,6 +28,7 @@ let call = null; // the running call; replaced as a whole when it has to start a
 let mic = null; // the microphone, kept across restarts so that it is only asked for once
 let retries = 0;
 let fresh = true; // until the first word from the server about this room's call
+let alone = 0; // the timer for a call without its game server
 let lock = null; // keeps the phone's screen on, since a locked phone loses its microphone
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -127,7 +129,7 @@ async function start() {
   } catch (err) {
     if (call !== mine) return;
     stop(mine);
-    if (['VOICE_FULL', 'NO_VOICE', 'BAD_VOICE', 'NO_SEAT'].includes(err.code)) {
+    if (['VOICE_FULL', 'NO_VOICE', 'BAD_VOICE', 'NO_SEAT', 'VOICE_SPENT', 'VOICE_UNMETERED'].includes(err.code)) {
       toast(err.message);
       return leaveVoice();
     }
@@ -299,7 +301,19 @@ socket.on('voice', ({ available, members }) => {
 });
 socket.on('disconnect', () => {
   fresh = true;
-  if (call) call.claim = true;
+  if (!call) return;
+  call.claim = true;
+  clearTimeout(alone);
+  alone = setTimeout(() => {
+    if (socket.connected || store.status === 'off') return;
+    leaveQuietly();
+    toast('The game server is out of reach, so voice chat has ended.');
+  }, ALONE_MS);
+});
+socket.on('voice:stopped', ({ error }) => {
+  if (store.status === 'off') return;
+  leaveQuietly();
+  toast(error);
 });
 socket.on('voice:replaced', () => {
   if (store.status === 'off') return;

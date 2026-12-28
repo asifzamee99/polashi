@@ -4,13 +4,18 @@ import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 import { io } from 'socket.io-client';
 import { buildServer } from '../server/index.js';
+import { createMeter } from '../server/meter.js';
 import { createVoice } from '../server/voice.js';
 
 const SECRET = 'top-secret-value';
 const SDP = 'v=0\r\nfake';
 let calls = [];
+let usageCalls = [];
 let broken = false;
 let cloudflare;
+let used = 0; // GB, as Cloudflare would report it
+let usageAnswer = null; // or something else it might say
+let usageApi;
 let game;
 let url;
 
@@ -20,6 +25,12 @@ before(async () => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : null;
+    if (req.url === '/graphql') {
+      usageCalls.push({ auth: req.headers.authorization, ...body.variables });
+      const groups = (gb) => (gb ? [{ sum: { egressBytes: gb * 1e9 } }] : []); // no traffic means no groups
+      const [status, data] = usageAnswer ?? [200, { data: { viewer: { accounts: [{ voice: groups(used), relay: [] }] } }, errors: null }];
+      return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    }
     calls.push({ method: req.method, path: req.url, auth: req.headers.authorization, body });
     const send = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (broken) return send(500, { errorCode: 'internal_error', errorDescription: 'no' });
@@ -38,7 +49,9 @@ before(async () => {
   });
   await new Promise((r) => cloudflare.listen(0, '127.0.0.1', r));
   const api = `http://127.0.0.1:${cloudflare.address().port}/v1`;
-  game = buildServer({ limits: false, voice: createVoice({ appId: 'app', appSecret: SECRET, api, graceMs: 80, maxMembers: 4 }) });
+  usageApi = `http://127.0.0.1:${cloudflare.address().port}/graphql`;
+  const meter = createMeter({ accountId: 'acc', token: 'usage-token', limitGb: 500, api: usageApi, freshMs: 0, staleMs: 100 });
+  game = buildServer({ limits: false, meterMs: 40, voice: createVoice({ appId: 'app', appSecret: SECRET, meter, api, graceMs: 80, maxMembers: 4 }) });
   await new Promise((r) => game.http.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${game.http.address().port}`;
 });
@@ -56,6 +69,7 @@ class Client {
     this.events = [];
     this.socket.on('voice', (v) => { this.voice = v; });
     this.socket.on('state', (s) => { this.state = s; });
+    this.socket.on('voice:stopped', () => this.events.push('stopped'));
     this.socket.on('voice:replaced', () => this.events.push('replaced'));
     this.socket.onAny((...args) => this.heard.push(JSON.stringify(args)));
   }
@@ -201,4 +215,79 @@ test('without keys, voice is simply off', async () => {
   const off = createVoice({});
   assert.equal(off.enabled, false);
   await assert.rejects(() => off.join({}, 'p', {}, { sdp: SDP, mid: '0' }, () => true), { code: 'NO_VOICE' });
+});
+
+/** Runs something with the server's complaints about Cloudflare kept out of the test output. */
+async function quietly(run) {
+  const log = console.error;
+  console.error = () => {};
+  try { return await run(); } finally { console.error = log; }
+}
+
+test('voice stops for everyone at the limit, and the game goes on', async () => {
+  const { clients } = await table(['A', 'B', 'C']);
+  const [a, b, c] = clients;
+  used = 499.9;
+  await a.talk();
+  await b.talk();
+  await b.send('voice:listen', { ids: [a.id] });
+  await pause(100);
+  assert.equal(a.voice.members.length, 2, 'just below the limit nothing happens');
+  calls = [];
+  used = 500;
+  await pause(100);
+  assert.equal(c.voice.members.length, 0, 'the calls have ended');
+  assert.deepEqual([a.events, b.events], [['stopped'], ['stopped']]);
+  assert.equal(calls.filter((x) => x.path.endsWith('/tracks/close') && x.body.force).length, 2, 'cut at Cloudflare too');
+  calls = [];
+  assert.equal((await a.talk()).code, 'VOICE_SPENT');
+  assert.equal(calls.length, 0, 'nothing new is opened');
+  assert.ok((await a.send('host:transfer', { id: b.id })).ok, 'the room itself carries on');
+  used = 12;
+  assert.ok((await a.talk()).ok, 'it opens again once older traffic no longer counts');
+  assert.equal(usageCalls.at(-1).auth, 'Bearer usage-token');
+  assert.equal(usageCalls.at(-1).account, 'acc');
+  assert.ok(Math.abs(Date.now() - 31 * 86_400_000 - Date.parse(usageCalls.at(-1).since)) < 5000, 'a whole billing month');
+  const health = await (await fetch(`${url}/health`)).json();
+  assert.deepEqual(health.voiceUsage, { usedGb: 12, stopsAtGb: 500 });
+  assert.ok(!JSON.stringify(health).includes('token'));
+  used = 0;
+  close(clients);
+  await pause(120);
+});
+
+test('when the usage cannot be read, voice ends instead of running unwatched', async () => {
+  const { clients } = await table(['A', 'B']);
+  const [a, b] = clients;
+  await quietly(async () => {
+    await a.talk();
+    for (const answer of [
+      [403, { errors: [{ message: 'not allowed' }] }],
+      [200, { data: null, errors: [{ message: 'Account not found' }] }],
+      [200, { data: { viewer: { accounts: [] } }, errors: null }],
+      [200, { data: { viewer: { accounts: [{ voice: [{ sum: {} }], relay: [] }] } }, errors: null }],
+    ]) {
+      usageAnswer = answer;
+      const fresh = createMeter({ accountId: 'acc', token: 't', api: usageApi });
+      await assert.rejects(() => fresh.check(), { code: 'VOICE_UNMETERED' });
+    }
+    await pause(30);
+    assert.equal(b.voice.members.length, 1, 'one failed reading ends nothing');
+    await pause(220);
+    assert.equal(b.voice.members.length, 0);
+    assert.deepEqual(a.events, ['stopped']);
+    assert.equal((await b.talk()).code, 'VOICE_UNMETERED');
+    usageAnswer = null;
+  });
+  assert.ok((await b.talk()).ok);
+  close(clients);
+  await pause(120);
+});
+
+test('no setting can switch the limit off', async () => {
+  for (const [limitGb, stops] of [[NaN, 500], [0, 500], [-5, 500], [Infinity, 800], [5000, 800], [200, 200]]) {
+    assert.equal(createMeter({ accountId: 'a', token: 't', limitGb }).status().stopsAtGb, stops);
+  }
+  assert.equal(createVoice({ appId: 'app', appSecret: 's' }).enabled, false, 'no meter, no voice');
+  assert.equal(createVoice({ appId: 'app', appSecret: 's', meter: createMeter({ accountId: 'a' }) }).enabled, false);
 });

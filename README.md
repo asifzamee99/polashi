@@ -81,23 +81,35 @@ All optional.
 | Variable | Default | Use |
 |---|---|---|
 | `PORT` | `3000` | Hosts normally set this for you. |
-| `CLOUDFLARE_SFU_APP_ID` | empty | Turns voice chat on, together with the secret below. |
+| `CLOUDFLARE_SFU_APP_ID` | empty | Turns voice chat on, together with the next three. |
 | `CLOUDFLARE_SFU_APP_SECRET` | empty | Keep this private: only in your host's settings, never in the code. |
+| `CLOUDFLARE_ACCOUNT_ID` | empty | The Cloudflare account whose usage is watched. |
+| `CLOUDFLARE_USAGE_TOKEN` | empty | An API token that may only read Account Analytics. Private too. |
+| `VOICE_LIMIT_GB` | `500` | Voice stops at this much traffic in 31 days. 800 is the most it accepts. |
 | `CLIENT_ORIGIN` | empty | Only if the page is served from a different address than the server. Separate several with commas. |
 
 ## Voice chat
 
-Voice is optional. Without the two Cloudflare settings the button does not appear and everything else works.
+Voice is optional. Without all four Cloudflare settings the button does not appear and everything else works.
 
 1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/realtime/sfu), open **Realtime**, then
-   **Serverless SFU**, and create an app.
-2. Copy its App ID and App Secret into your host's environment settings as `CLOUDFLARE_SFU_APP_ID` and
-   `CLOUDFLARE_SFU_APP_SECRET`. The secret is shown only once.
-3. Save and redeploy. `/health` then says `"voice": true`.
+   **Serverless SFU**, and create an app. Copy its App ID and App Secret; the secret is shown only once.
+2. On the [API tokens page](https://dash.cloudflare.com/profile/api-tokens), create a custom token with one permission:
+   **Account**, **Account Analytics**, **Read**.
+3. Put them in your host's environment settings, with your account ID, under the names in the table above.
+4. Save and redeploy. `/health` then says `"voice": true` and shows the usage it can see.
 
-The sound goes from each browser to Cloudflare and on to the others, never through this server. Cloudflare's first
-1,000 GB each month are free; a full table of ten uses very roughly 2 GB an hour. As a safeguard, one server carries
-at most 40 people in voice chat at a time.
+The sound goes from each browser to Cloudflare and on to the others, never through this server.
+
+### Staying free
+
+Cloudflare gives 1,000 GB a month and charges for more; it has no setting that stops there. So the server does it
+(`server/meter.js`): it reads Cloudflare's own count of the last 31 days before anyone joins and every five minutes
+during a call. At 500 GB, or if the count cannot be read, voice ends for everyone and the game goes on. A full table
+of ten uses very roughly 2 GB an hour, and one server carries at most 40 people in voice chat at a time.
+
+This only watches. The count can run some minutes behind, which the wide margin allows for, but it cannot promise that
+a bill is impossible: traffic from other Realtime apps in the same account, for example, is counted but not stopped.
 
 Browsers may cut the microphone when a phone is locked or switches to another app. The game keeps the screen on during
 a call and picks the microphone up again on return, but a separate voice app is steadier on phones.
@@ -186,6 +198,7 @@ server/
   names.js     name checks for Bengali and English
   limiter.js   slows down people guessing room codes
   voice.js     voice chat: introduces browsers to Cloudflare and holds the secret
+  meter.js     stops voice chat well before Cloudflare's free allowance ends
   index.js     Express, Socket.io, timers
 client/src/
   net.js       the connection, reconnecting, saved seats

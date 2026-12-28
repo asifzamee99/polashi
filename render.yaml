@@ -13,3 +13,7 @@ services:
         sync: false
       - key: CLOUDFLARE_SFU_APP_SECRET
         sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_USAGE_TOKEN
+        sync: false

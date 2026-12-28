@@ -21,6 +21,7 @@ import {
   spyWaitsFor,
 } from './game.js';
 import { limiter } from './limiter.js';
+import { createMeter } from './meter.js';
 import { RoomStore } from './rooms.js';
 import { FLIP_MS } from './rules.js';
 import { viewFor } from './view.js';
@@ -32,6 +33,7 @@ const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const VOTE_RESULT_MS = 20_000; // long enough to read ten names; the host can move on sooner
 const AFTER_FLIPS_MS = 7000;
 const SPY_LOOK_MS = 30_000;
+const METER_MS = 5 * 60_000; // how often running calls are checked against the free allowance
 
 export function buildServer(options = {}) {
   const {
@@ -42,7 +44,13 @@ export function buildServer(options = {}) {
     voice = createVoice({
       appId: process.env.CLOUDFLARE_SFU_APP_ID?.trim(),
       appSecret: process.env.CLOUDFLARE_SFU_APP_SECRET?.trim(),
+      meter: createMeter({
+        accountId: process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),
+        token: process.env.CLOUDFLARE_USAGE_TOKEN?.trim(),
+        limitGb: Number(process.env.VOICE_LIMIT_GB || 500),
+      }),
     }),
+    meterMs = METER_MS,
   } = options;
   const origins = (clientOrigin ?? '')
     .split(',')
@@ -66,6 +74,7 @@ export function buildServer(options = {}) {
       status: 'ok',
       rooms: store.rooms.size,
       voice: voice.enabled,
+      voiceUsage: voice.usage(),
       uptime: Math.round(process.uptime()),
     });
   });
@@ -411,7 +420,27 @@ export function buildServer(options = {}) {
     creations.prune();
   }, 5000);
   sweeper.unref();
-  http.on('close', () => clearInterval(sweeper));
+
+  /** Ends every call when the free allowance runs out, or can no longer be checked. */
+  const metering = setInterval(async () => {
+    try {
+      await voice.check();
+    } catch (err) {
+      for (const room of store.rooms.values()) {
+        if (!voice.inUse(room)) continue;
+        voice.clear(room);
+        broadcastVoice(room);
+        for (const player of room.players.values()) {
+          for (const socket of player.sockets) socket.emit('voice:stopped', { error: err.message });
+        }
+      }
+    }
+  }, meterMs);
+  metering.unref();
+  http.on('close', () => {
+    clearInterval(sweeper);
+    clearInterval(metering);
+  });
 
   return { app, http, io, store };
 }
@@ -421,6 +450,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = Number(process.env.PORT) || 3000;
   const { http, io } = buildServer();
   http.listen(port, '0.0.0.0', () => console.log(`Polashi is listening on port ${port}`));
+  const voiceKeys = ['CLOUDFLARE_SFU_APP_ID', 'CLOUDFLARE_SFU_APP_SECRET', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_USAGE_TOKEN'];
+  const missing = voiceKeys.filter((key) => !process.env[key]?.trim());
+  if (missing.length && missing.length < voiceKeys.length) console.warn(`Voice chat stays off. Missing: ${missing.join(', ')}`);
   const stop = () => {
     io.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
