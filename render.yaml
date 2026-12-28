@@ -8,3 +8,8 @@ services:
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /health
+    envVars: # optional, for voice chat; Render asks for the values and keeps them private
+      - key: CLOUDFLARE_SFU_APP_ID
+        sync: false
+      - key: CLOUDFLARE_SFU_APP_SECRET
+        sync: false

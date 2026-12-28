@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
 import { seats } from './storage.js';
 
-const socket = io(); // same address as the page; polling first, then WebSocket
+export const socket = io(); // same address as the page; polling first, then WebSocket
 
 // seat: 'none' (not in a room), 'returning' (checking a saved seat), 'seated', 'gone'
 let store = {

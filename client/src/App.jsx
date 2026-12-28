@@ -12,6 +12,8 @@ import { RolePeek } from './components/Role.jsx';
 import { ChapterNotes, LastVote } from './components/Notes.jsx';
 import RoomMenu from './components/RoomMenu.jsx';
 import { SpyChoose, SpyLook, SpyReturn } from './components/SpyPhases.jsx';
+import { VoiceButton } from './components/Voice.jsx';
+import { leaveVoice } from './voice.js';
 
 const PHASES = {
   reveal: Reveal,
@@ -88,6 +90,7 @@ function Room({ net, state }) {
   }, [yours, state.code]);
 
   useEffect(toTop, [phase]);
+  useEffect(() => leaveVoice, []); // leaving the room's screen ends the call
 
   const Phase = PHASES[phase];
   const playing = Boolean(Phase);
@@ -95,7 +98,8 @@ function Room({ net, state }) {
     <div className={`room phase-${phase} ${playing ? 'playing' : ''}`}>
       <header className="topbar">
         <span className="brand" lang="bn">পলাশী</span>
-        <span className="topbar-code">Room {state.code}</span>
+        <span className="topbar-code"><span className="topbar-word">Room </span>{state.code}</span>
+        <VoiceButton />
         <button type="button" className="quiet" onClick={() => setMenu(true)}>Menu</button>
       </header>
       {!net.connected && <p className="offline" role="status">Connection lost. Reconnecting…</p>}

@@ -24,6 +24,7 @@ import { limiter } from './limiter.js';
 import { RoomStore } from './rooms.js';
 import { FLIP_MS } from './rules.js';
 import { viewFor } from './view.js';
+import { createVoice } from './voice.js';
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
@@ -38,6 +39,10 @@ export function buildServer(options = {}) {
     store = new RoomStore(),
     pace = 1, // tests speed the result screens up
     limits = true,
+    voice = createVoice({
+      appId: process.env.CLOUDFLARE_SFU_APP_ID?.trim(),
+      appSecret: process.env.CLOUDFLARE_SFU_APP_SECRET?.trim(),
+    }),
   } = options;
   const origins = (clientOrigin ?? '')
     .split(',')
@@ -60,6 +65,7 @@ export function buildServer(options = {}) {
     res.set('Cache-Control', 'no-store').json({
       status: 'ok',
       rooms: store.rooms.size,
+      voice: voice.enabled,
       uptime: Math.round(process.uptime()),
     });
   });
@@ -82,7 +88,7 @@ export function buildServer(options = {}) {
     transports: ['polling', 'websocket'],
     pingInterval: 15_000, // also keeps proxies from dropping an idle connection
     pingTimeout: 20_000,
-    maxHttpBufferSize: 20_000, // no message in this game is anywhere near this big
+    maxHttpBufferSize: 100_000, // the biggest message sets up voice chat for ten players
   });
 
   // ---------------------------------------------------------------- outgoing
@@ -92,6 +98,14 @@ export function buildServer(options = {}) {
       if (player.sockets.size === 0) continue;
       const view = viewFor(room, player.id);
       for (const socket of player.sockets) socket.emit('state', view);
+    }
+  }
+
+  /** Who is in the voice chat. Kept apart from the game state, which knows nothing about it. */
+  function broadcastVoice(room) {
+    const roster = voice.roster(room);
+    for (const player of room.players.values()) {
+      for (const socket of player.sockets) socket.emit('voice', roster);
     }
   }
 
@@ -134,6 +148,7 @@ export function buildServer(options = {}) {
     player.offlineSince = null;
     player.left = false;
     room.lastActivity = Date.now();
+    socket.emit('voice', voice.roster(room));
   }
 
   function detach(socket) {
@@ -141,12 +156,14 @@ export function buildServer(options = {}) {
     socket.data.room = socket.data.player = null;
     if (!room) return;
     player.sockets.delete(socket);
+    voice.lost(room, player.id, socket, () => broadcastVoice(room));
     if (player.sockets.size === 0) player.offlineSince = Date.now();
     if (store.rooms.get(room.code) === room) broadcast(room);
   }
 
   /** Cuts every tab of a player loose and tells it why. */
-  function dismiss(player, event) {
+  function dismiss(room, player, event) {
+    if (voice.remove(room, player.id)) broadcastVoice(room);
     for (const socket of [...player.sockets]) {
       socket.data.room = socket.data.player = null;
       socket.emit(event);
@@ -259,7 +276,7 @@ export function buildServer(options = {}) {
     on('room:leave', () => {
       const { room, player } = socket.data;
       if (!room) return;
-      dismiss(player, 'left');
+      dismiss(room, player, 'left');
       player.offlineSince = Date.now();
       if (room.game) {
         // Their seat stays: the votes need everyone. They can come back to it.
@@ -277,7 +294,7 @@ export function buildServer(options = {}) {
       if (room.game) throw new GameError('IN_PROGRESS', 'Players can only be removed in the lobby.');
       const target = room.players.get(id);
       if (!target || target === me) throw new GameError('BAD_TARGET', 'Choose another player.');
-      dismiss(target, 'kicked');
+      dismiss(room, target, 'kicked');
       store.removePlayer(room, id);
     });
 
@@ -343,13 +360,53 @@ export function buildServer(options = {}) {
     playing('game:spyReturn', ({ card }, game, me) => spyReturn(game, me, card));
     playing('game:spyDone', (_, game, me) => spyDone(game, me));
 
+    // Voice chat. These wait for Cloudflare, so they answer later than everything else.
+
+    const talking = (event, handler) => {
+      socket.on(event, async (payload, ack) => {
+        const reply = typeof ack === 'function' ? ack : () => {};
+        try {
+          if (limits && !messages.take('all')) throw new GameError('SLOW_DOWN', 'Too many taps. Wait a few seconds.');
+          const { room, player } = socket.data;
+          if (!room) throw new GameError('NO_SEAT', 'You are not in a room.');
+          const data = payload && typeof payload === 'object' ? payload : {};
+          reply({ ok: true, ...(await handler(data, room, player.id)) });
+        } catch (err) {
+          if (err instanceof GameError) return reply({ ok: false, code: err.code, error: err.message });
+          console.error(`Error in ${event}:`, err);
+          reply({ ok: false, code: 'SERVER', error: 'Something went wrong on the server.' });
+        }
+      });
+    };
+
+    talking('voice:join', async (data, room, me) => {
+      const res = await voice.join(room, me, socket, data, () => socket.data.room === room);
+      broadcastVoice(room);
+      return res;
+    });
+    talking('voice:ready', (_, room, me) => {
+      voice.ready(room, me, socket);
+      room.lastActivity = Date.now();
+      broadcastVoice(room);
+    });
+    talking('voice:listen', ({ ids }, room, me) => voice.listen(room, me, socket, ids));
+    talking('voice:answer', ({ sdp }, room, me) => voice.answer(room, me, socket, sdp));
+    talking('voice:mute', ({ muted }, room, me) => {
+      voice.mute(room, me, socket, muted);
+      broadcastVoice(room);
+    });
+    talking('voice:reclaim', ({ key }, room, me) => voice.reclaim(room, me, socket, key));
+    talking('voice:leave', (_, room, me) => {
+      if (voice.leave(room, me, socket)) broadcastVoice(room);
+    });
+
     socket.on('disconnect', () => detach(socket));
   });
 
   const sweeper = setInterval(() => {
     const { changed, closed } = store.sweep();
     changed.forEach(broadcast);
-    for (const room of closed) for (const p of room.players.values()) dismiss(p, 'closed');
+    for (const room of closed) for (const p of room.players.values()) dismiss(room, p, 'closed');
     failures.prune();
     creations.prune();
   }, 5000);

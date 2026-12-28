@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { act, leaveRoom, toast } from '../net.js';
 import Dialog from './Dialog.jsx';
 import Rules from './Rules.jsx';
+import { VoiceMenu } from './Voice.jsx';
 
 export const roomLink = (code) => `${location.origin}/room/${code}`;
 
@@ -48,6 +49,7 @@ export default function RoomMenu({ state, onClose }) {
       <div className="menu">
         <button type="button" onClick={() => copyLink(state.code)}>Copy link</button>
         <button type="button" onClick={() => setRules(true)}>How to play</button>
+        <VoiceMenu players={state.players} />
         {isHost ? (
           <>
             <h3>Make someone else the host</h3>

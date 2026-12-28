@@ -81,7 +81,26 @@ All optional.
 | Variable | Default | Use |
 |---|---|---|
 | `PORT` | `3000` | Hosts normally set this for you. |
+| `CLOUDFLARE_SFU_APP_ID` | empty | Turns voice chat on, together with the secret below. |
+| `CLOUDFLARE_SFU_APP_SECRET` | empty | Keep this private: only in your host's settings, never in the code. |
 | `CLIENT_ORIGIN` | empty | Only if the page is served from a different address than the server. Separate several with commas. |
+
+## Voice chat
+
+Voice is optional. Without the two Cloudflare settings the button does not appear and everything else works.
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/realtime/sfu), open **Realtime**, then
+   **Serverless SFU**, and create an app.
+2. Copy its App ID and App Secret into your host's environment settings as `CLOUDFLARE_SFU_APP_ID` and
+   `CLOUDFLARE_SFU_APP_SECRET`. The secret is shown only once.
+3. Save and redeploy. `/health` then says `"voice": true`.
+
+The sound goes from each browser to Cloudflare and on to the others, never through this server. Cloudflare's first
+1,000 GB each month are free; a full table of ten uses very roughly 2 GB an hour. As a safeguard, one server carries
+at most 40 people in voice chat at a time.
+
+Browsers may cut the microphone when a phone is locked or switches to another app. The game keeps the screen on during
+a call and picks the microphone up again on return, but a separate voice app is steadier on phones.
 
 ## Run it on your computer
 
@@ -166,9 +185,11 @@ server/
   rooms.js     rooms, seats, tokens, host handover, clean-up
   names.js     name checks for Bengali and English
   limiter.js   slows down people guessing room codes
+  voice.js     voice chat: introduces browsers to Cloudflare and holds the secret
   index.js     Express, Socket.io, timers
 client/src/
   net.js       the connection, reconnecting, saved seats
+  voice.js     the microphone, the call, and who is talking
   text.js      character and side wording
   cards/       the ten character cards, full size and small
   components/  one file per part of the screen

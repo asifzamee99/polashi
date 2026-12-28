@@ -1,11 +1,15 @@
+import { MicIcon, useVoiceOf } from './Voice.jsx';
+
 const segmenter = globalThis.Intl?.Segmenter ? new Intl.Segmenter('bn', { granularity: 'grapheme' }) : null;
 const initial = (name) => (segmenter ? segmenter.segment(name)[Symbol.iterator]().next().value.segment : [...name][0]);
 
 export function Token({ player }) {
+  const { inCall, muted, talking } = useVoiceOf(player.id);
   return (
-    <span className="token" aria-hidden="true">
+    <span className={talking ? 'token talking' : 'token'} aria-hidden="true">
       {initial(player.name)}
       <span className={player.online ? 'dot on' : 'dot'} />
+      {inCall && <span className={muted ? 'token-mic muted' : 'token-mic'}><MicIcon off={muted} /></span>}
     </span>
   );
 }
