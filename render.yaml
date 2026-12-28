@@ -1,0 +1,10 @@
+# Lets Render set the service up by itself: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: polashi
+    runtime: node
+    plan: free
+    region: singapore # the closest Render region to Bangladesh
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health

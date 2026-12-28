@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNet } from './net.js';
+import Dialog from './components/Dialog.jsx';
+import { Gone, Home, Join, Waiting } from './components/Entry.jsx';
+import GameOver from './components/GameOver.jsx';
+import History from './components/History.jsx';
+import Hud from './components/Hud.jsx';
+import Lobby from './components/Lobby.jsx';
+import { Assassinate, Mission, MissionResult, Propose, Reveal, Vote, VoteResult } from './components/Phases.jsx';
+import { RolePeek } from './components/Role.jsx';
+import RoomMenu from './components/RoomMenu.jsx';
+
+const PHASES = {
+  reveal: Reveal,
+  propose: Propose,
+  vote: Vote,
+  voteResult: VoteResult,
+  mission: Mission,
+  missionResult: MissionResult,
+  assassinate: Assassinate,
+};
+
+/** True when the table is waiting for this player. */
+function myTurn({ game, me, phase }) {
+  if (!game) return false;
+  if (phase === 'reveal' || phase === 'vote') return !game.done.includes(me);
+  if (phase === 'propose') return game.senapatiId === me;
+  if (phase === 'mission') return game.team.includes(me) && !game.done.includes(me);
+  return false;
+}
+
+export default function App() {
+  const net = useNet();
+  return (
+    <>
+      <Screen net={net} />
+      <Toasts toast={net.toast} />
+    </>
+  );
+}
+
+/** A popover, so that messages also show above an open dialog. */
+function Toasts({ toast }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el.showPopover) return; // older browsers: plain fixed box
+    if (el.matches(':popover-open')) el.hidePopover();
+    if (toast) el.showPopover();
+  }, [toast]);
+  return (
+    <div className="toasts" popover="manual" aria-live="polite" ref={ref}>
+      {toast && <p className={`toast ${toast.tone}`}>{toast.text}</p>}
+    </div>
+  );
+}
+
+function Screen({ net }) {
+  const { code, seat, state } = net;
+  if (!code) return <Home />;
+  if (seat === 'gone') return <Gone code={code} />;
+  if (seat === 'none') return <Join key={code} code={code} />;
+  if (!state || state.code !== code) return <Waiting text={net.connected ? 'Taking your seat…' : 'Connecting…'} />;
+  return <Room net={net} state={state} />;
+}
+
+function Room({ net, state }) {
+  const [menu, setMenu] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const { game, phase } = state;
+  const yours = myTurn(state);
+
+  // For anyone who has the game in a background tab behind a voice call.
+  useEffect(() => {
+    document.title = yours ? 'Your turn | পলাশী' : `${state.code} | পলাশী`;
+    return () => {
+      document.title = 'পলাশী (Polashi)';
+    };
+  }, [yours, state.code]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [phase]);
+
+  const Phase = PHASES[phase];
+  const playing = Boolean(Phase);
+  return (
+    <div className={playing ? 'room playing' : 'room'}>
+      <header className="topbar">
+        <span className="brand" lang="bn">পলাশী</span>
+        <span className="topbar-code">Room {state.code}</span>
+        <button type="button" className="quiet" onClick={() => setMenu(true)}>Menu</button>
+      </header>
+      {!net.connected && <p className="offline" role="status">Connection lost. Reconnecting…</p>}
+      {game && <Hud game={game} />}
+      <main className="stage">
+        {phase === 'lobby' && <Lobby state={state} />}
+        {phase === 'over' && <GameOver state={state} />}
+        {/* The key gives each round a fresh screen: no leftover choices. */}
+        {playing && <Phase key={`${phase}${game.turn}${game.senapatiId}`} state={state} />}
+      </main>
+      {playing && (
+        <nav className="bottombar" aria-label="Your role and the vote history">
+          <RolePeek state={state} />
+          <button type="button" onClick={() => setDrawer(true)}>History</button>
+        </nav>
+      )}
+      {drawer && playing && (
+        <Dialog title="Vote history" onClose={() => setDrawer(false)}><History state={state} /></Dialog>
+      )}
+      {menu && <RoomMenu state={state} onClose={() => setMenu(false)} />}
+    </div>
+  );
+}
