@@ -9,6 +9,7 @@ import Lobby from './components/Lobby.jsx';
 import { Assassinate, Mission, MissionResult, Propose, Reveal, Vote, VoteResult } from './components/Phases.jsx';
 import { RolePeek } from './components/Role.jsx';
 import RoomMenu from './components/RoomMenu.jsx';
+import { SpyChoose, SpyLook, SpyReturn } from './components/SpyPhases.jsx';
 
 const PHASES = {
   reveal: Reveal,
@@ -17,6 +18,9 @@ const PHASES = {
   voteResult: VoteResult,
   mission: Mission,
   missionResult: MissionResult,
+  spyChoose: SpyChoose,
+  spyReturn: SpyReturn,
+  spyLook: SpyLook,
   assassinate: Assassinate,
 };
 
@@ -25,6 +29,8 @@ function myTurn({ game, me, phase }) {
   if (!game) return false;
   if (phase === 'reveal' || phase === 'vote') return !game.done.includes(me);
   if (phase === 'propose') return game.senapatiId === me;
+  if (phase === 'spyChoose' || phase === 'spyLook') return game.spy.holder === me;
+  if (phase === 'spyReturn') return game.spy.target === me;
   if (phase === 'mission') return game.team.includes(me) && !game.done.includes(me);
   return false;
 }
@@ -99,7 +105,8 @@ function Room({ net, state }) {
         {/* The key gives each round a fresh screen: no leftover choices. */}
         {playing && <Phase key={`${phase}${game.turn}${game.senapatiId}`} state={state} />}
       </main>
-      {playing && (
+      {/* The card has its own place on screen until this player is ready. */}
+      {playing && (phase !== 'reveal' || game.my.stage === 3) && (
         <nav className="bottombar" aria-label="Your role and the vote history">
           <RolePeek state={state} />
           <button type="button" onClick={() => setDrawer(true)}>History</button>

@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as g from '../server/game.js';
 import { cleanName, nameKey } from '../server/names.js';
+import { shuffle } from '../server/deal.js';
 import { RoomStore } from '../server/rooms.js';
 import { TEAM_SIZES, betrayalsNeeded } from '../server/rules.js';
 
 const ids = (n) => Array.from({ length: n }, (_, i) => `p${i}`);
-const withRole = (game, role) => game.order.filter((id) => game.roles.get(id) === role);
+const withRole = (game, role) => game.order.filter((id) => game.characters.get(id) === role);
 const side = (game, f) => game.order.filter((id) => g.factionOf(game, id) === f);
 
 function start(n) {
@@ -121,8 +122,8 @@ test('three EIC chapters end the game; three Nawab chapters call Mir Jafar', () 
     assert.equal(game.phase, 'assassinate');
     const [jafar] = withRole(game, 'mirJafar');
     const [madan] = withRole(game, 'mirMadan');
-    const [conspirator] = withRole(game, 'conspirator');
-    const [loyalist] = withRole(game, 'loyalist');
+    const conspirator = side(game, 'eic').find((id) => id !== jafar);
+    const loyalist = side(game, 'nawab').find((id) => id !== madan);
     assert.throws(() => g.accuse(game, conspirator, madan), { code: 'NOT_MIR_JAFAR' });
     assert.throws(() => g.accuse(game, jafar, conspirator), { code: 'BAD_TARGET' });
     g.accuse(game, jafar, found ? madan : loyalist);
@@ -158,7 +159,7 @@ test('illegal moves are refused', () => {
 
 test('the pile is shuffled: play order does not decide card order', () => {
   let first = 0;
-  for (let i = 0; i < 2000; i++) if (g.shuffle(['b', 's', 's'])[0] === 'b') first++;
+  for (let i = 0; i < 2000; i++) if (shuffle(['b', 's', 's'])[0] === 'b') first++;
   assert.ok(first > 550 && first < 790, `expected about 667, got ${first}`);
 });
 

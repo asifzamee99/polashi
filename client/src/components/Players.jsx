@@ -35,6 +35,7 @@ export default function Players({ state, note, mark, pick }) {
               </span>
               <span className="player-note">
                 {senapati && <span className="senapati" lang="bn">সেনাপতি</span>}
+                {game.spy?.holder === id && <span className="spy" lang="bn">গুপ্তচর</span>}
                 {stamp && <span className={`stamp stamp-${stamp}`}>{stamp === 'yes' ? 'Yes' : 'No'}</span>}
                 {!player.online && <span>Offline</span>}
                 {note?.(id) && <span>{note(id)}</span>}

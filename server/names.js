@@ -1,4 +1,4 @@
-import { GameError } from './game.js';
+import { GameError } from './errors.js';
 
 const MAX_LENGTH = 16;
 const segmenter = new Intl.Segmenter('bn', { granularity: 'grapheme' });

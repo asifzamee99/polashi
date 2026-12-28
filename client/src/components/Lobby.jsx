@@ -1,15 +1,17 @@
 import { act, toast } from '../net.js';
 import { count } from '../text.js';
+import Options from './Options.jsx';
 import { Token } from './Players.jsx';
 import { copyLink, roomLink } from './RoomMenu.jsx';
 
 export default function Lobby({ state }) {
-  const { players, limits, code, split } = state;
+  const { players, limits, code, split, fit } = state;
   const isHost = state.hostId === state.me;
   const missing = limits.min - players.length;
   const away = players.filter((p) => !p.online);
   const blocked =
-    missing > 0 ? `${count(missing, 'more player')} needed` : away.length ? `Waiting for ${away.map((p) => p.name).join(', ')}` : null;
+    missing > 0 ? `${count(missing, 'more player')} needed` : away.length ? `Waiting for ${away.map((p) => p.name).join(', ')}`
+      : fit?.overfull ? 'Too many special characters are on' : null;
 
   const share = async () => {
     try {
@@ -60,6 +62,8 @@ export default function Lobby({ state }) {
           </p>
         )}
       </section>
+
+      <Options state={state} />
 
       <div className="lobby-start">
         {isHost ? (

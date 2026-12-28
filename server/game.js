@@ -1,45 +1,40 @@
 // The game state machine. Pure logic: no sockets, no timers, no rooms.
-// Phases: reveal, propose, vote, voteResult, mission, missionResult, assassinate, over.
+// Phases: reveal, propose, vote, voteResult, mission, missionResult, assassinate, over,
+// and with the Spy variant spyChoose, spyReturn and spyLook between chapters.
 
 import { randomInt } from 'node:crypto';
+import { deal, shuffle } from './deal.js';
+import { GameError } from './errors.js';
 import {
+  CHARACTERS,
   FACTIONS,
   MAX_FAILED_PROPOSALS,
-  ROLE_FACTION,
   TEAM_SIZES,
   WINS_NEEDED,
   betrayalsNeeded,
-  rolesFor,
+  defaultOptions,
+  overfullSide,
 } from './rules.js';
+import * as spy from './spy.js';
 
-export class GameError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
-
-/** Fisher–Yates with a cryptographic random source. Returns a new array. */
-export function shuffle(list) {
-  const out = [...list];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
-
-export function createGame(playerIds) {
+export function createGame(playerIds, options = defaultOptions()) {
   const count = playerIds.length;
   if (!FACTIONS[count]) throw new GameError('PLAYER_COUNT', 'Polashi needs 5 to 10 players.');
-  const roles = shuffle(rolesFor(count));
+  const overfull = overfullSide(count, options);
+  if (overfull) {
+    const side = overfull === 'eic' ? 'the Company' : 'the Nawab';
+    throw new GameError('TOO_MANY_POWERS', `Too many characters are on for ${side} with ${count} players.`);
+  }
+  const senapatiIndex = randomInt(count);
   const game = {
     order: [...playerIds], // turn order; the Senapati token moves along it
-    roles: new Map(playerIds.map((id, i) => [id, roles[i]])),
+    options: { ...options },
+    characters: deal(playerIds, options),
     phase: 'reveal',
     phaseStartedAt: Date.now(),
-    ready: new Set(),
-    senapatiIndex: randomInt(count),
+    stages: new Map(playerIds.map((id) => [id, 0])), // steps of the reveal each player has taken
+    senapatiIndex,
+    spy: options.spy ? spy.createSpy(playerIds, senapatiIndex) : null,
     chapter: 1,
     attempt: 1,
     failedProposals: 0,
@@ -55,7 +50,7 @@ export function createGame(playerIds) {
   return game;
 }
 
-export const factionOf = (game, id) => ROLE_FACTION[game.roles.get(id)];
+export const factionOf = (game, id) => CHARACTERS[game.characters.get(id)];
 export const senapatiId = (game) => game.order[game.senapatiIndex];
 export const teamSize = (game) => TEAM_SIZES[game.order.length][game.chapter - 1];
 
@@ -72,7 +67,7 @@ function need(game, phase) {
 }
 
 function needPlayer(game, id) {
-  if (!game.roles.has(id)) throw new GameError('NOT_PLAYING', 'You are not in this game.');
+  if (!game.characters.has(id)) throw new GameError('NOT_PLAYING', 'You are not in this game.');
 }
 
 function needTurn(game, turn) {
@@ -90,15 +85,23 @@ function finish(game, winner, reason) {
 
 // ---------------------------------------------------------------- role reveal
 
-export function markReady(game, id) {
+// Each player goes through these alone: 0 card face down, 1 has seen their character,
+// 2 has been told what that character knows, 3 ready. The server holds back the
+// knowledge until stage 2.
+export const READY = 3;
+
+export function nextRevealStage(game, id, from) {
   need(game, 'reveal');
   needPlayer(game, id);
-  game.ready.add(id);
-  if (game.ready.size === game.order.length) setPhase(game, 'propose');
+  const stage = game.stages.get(id);
+  if (from !== stage) return; // a double tap
+  if (stage < READY) game.stages.set(id, stage + 1);
+  if ([...game.stages.values()].every((s) => s === READY)) setPhase(game, 'propose');
 }
 
 export function forceReady(game) {
   need(game, 'reveal');
+  for (const id of game.order) game.stages.set(id, READY);
   setPhase(game, 'propose');
 }
 
@@ -114,7 +117,7 @@ export function proposeTeam(game, id, team) {
     Array.isArray(team) &&
     team.length === size &&
     new Set(team).size === size &&
-    team.every((p) => typeof p === 'string' && game.roles.has(p));
+    team.every((p) => typeof p === 'string' && game.characters.has(p));
   if (!valid) throw new GameError('BAD_TEAM', `Choose exactly ${size} players.`);
   // Keep the team in turn order, so the order of selection says nothing.
   game.team = game.order.filter((p) => team.includes(p));
@@ -212,23 +215,66 @@ export function advance(game) {
   const wins = (side) => game.chapters.filter((c) => c.winner === side).length;
   if (wins('eic') >= WINS_NEEDED) return finish(game, 'eic', 'chapters');
   if (wins('nawab') >= WINS_NEEDED) return setPhase(game, 'assassinate');
+  const finished = game.chapter;
   game.chapter += 1;
   game.attempt = 1;
   passToken(game);
+  setPhase(game, spy.isDue(game, finished) ? 'spyChoose' : 'propose');
+}
+
+// ---------------------------------------------------------------- the Spy
+
+/** The chapter that the current check follows. */
+export const checkedChapter = (game) => game.chapter - 1;
+
+export function spyChoose(game, id, targetId) {
+  need(game, 'spyChoose');
+  spy.chooseTarget(game, id, targetId);
+  setPhase(game, 'spyReturn');
+}
+
+export function spyReturn(game, id, card) {
+  need(game, 'spyReturn');
+  spy.returnCard(game, id, card, checkedChapter(game));
+  setPhase(game, 'spyLook');
+}
+
+/** The Spy has seen the card. `id` is left out when the time is up. */
+export function spyDone(game, id) {
+  need(game, 'spyLook');
+  if (id !== undefined && id !== game.spy.holder) {
+    throw new GameError('NOT_SPY', 'Only the Spy can do that.');
+  }
+  spy.passOn(game);
   setPhase(game, 'propose');
+}
+
+/** Who the Spy steps are waiting for. */
+export function spyWaitsFor(game) {
+  if (game.phase === 'spyChoose') return game.spy.holder;
+  if (game.phase === 'spyReturn') return game.spy.target;
+  return null;
+}
+
+/** For someone who is offline. A missing Spy loses this check; a returned card is never a choice. */
+export function spySkip(game) {
+  if (game.phase === 'spyChoose') return setPhase(game, 'propose');
+  if (game.phase !== 'spyReturn') throw new GameError('WRONG_PHASE', 'The game has already moved on.');
+  const { target } = game.spy;
+  return spyReturn(game, target, factionOf(game, target));
 }
 
 // ----------------------------------------------------------- Mir Madan check
 
 export function accuse(game, id, targetId) {
   need(game, 'assassinate');
-  if (game.roles.get(id) !== 'mirJafar') {
+  if (game.characters.get(id) !== 'mirJafar') {
     throw new GameError('NOT_MIR_JAFAR', 'Only Mir Jafar can name Mir Madan.');
   }
-  if (!game.roles.has(targetId) || factionOf(game, targetId) === 'eic') {
+  if (!game.characters.has(targetId) || factionOf(game, targetId) === 'eic') {
     throw new GameError('BAD_TARGET', "Choose someone from the Nawab's side.");
   }
   game.accusedId = targetId;
-  if (game.roles.get(targetId) === 'mirMadan') finish(game, 'eic', 'found');
+  if (game.characters.get(targetId) === 'mirMadan') finish(game, 'eic', 'found');
   else finish(game, 'nawab', 'survived');
 }

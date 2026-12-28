@@ -1,9 +1,10 @@
 // In-memory rooms: who is in them, who hosts, and when they go away.
 
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { GameError, createGame } from './game.js';
+import { GameError } from './errors.js';
+import { createGame } from './game.js';
 import { cleanName, nameKey } from './names.js';
-import { MAX_PLAYERS, MIN_PLAYERS } from './rules.js';
+import { MAX_PLAYERS, MIN_PLAYERS, defaultOptions } from './rules.js';
 
 // No I or O: they are easily misread as 1 and 0 when a code is read aloud or typed.
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -30,6 +31,7 @@ export class RoomStore {
       code,
       players: new Map(), // in seat order
       hostId: null,
+      options: defaultOptions(), // kept from one game to the next
       game: null,
       timer: null,
       lastActivity: Date.now(),
@@ -96,7 +98,15 @@ export class RoomStore {
       const names = away.map((p) => p.name).join(', ');
       throw new GameError('OFFLINE', `Offline: ${names}. Wait for them or remove them.`);
     }
-    room.game = createGame(players.map((p) => p.id));
+    room.game = createGame(players.map((p) => p.id), room.options);
+  }
+
+  setOption(room, name, on) {
+    if (room.game) throw new GameError('IN_PROGRESS', 'The options can only be changed in the lobby.');
+    if (!Object.hasOwn(room.options, name) || typeof on !== 'boolean') {
+      throw new GameError('BAD_OPTION', 'That option does not exist.');
+    }
+    room.options[name] = on;
   }
 
   removePlayer(room, id) {

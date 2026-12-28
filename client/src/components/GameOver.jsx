@@ -1,8 +1,8 @@
 import { act } from '../net.js';
-import { REASONS, ROLES } from '../text.js';
+import { CHARACTERS, REASONS } from '../text.js';
+import { CardThumb } from './Card.jsx';
 import Disc from './Disc.jsx';
 import History from './History.jsx';
-import { Token } from './Players.jsx';
 
 export default function GameOver({ state }) {
   const { game } = state;
@@ -14,7 +14,7 @@ export default function GameOver({ state }) {
     ['nawab', "The Nawab's side"],
     ['eic', 'The East India Company'],
   ];
-  const sideOf = (id) => (['mirMadan', 'loyalist'].includes(over.roles[id]) ? 'nawab' : 'eic');
+  const sideOf = (id) => CHARACTERS[over.characters[id]].side;
 
   return (
     <div className="over">
@@ -35,11 +35,11 @@ export default function GameOver({ state }) {
             <h3 className={side}>{title}</h3>
             <ul>
               {game.order.filter((id) => sideOf(id) === side).map((id) => (
-                <li key={id} className={['mirMadan', 'mirJafar'].includes(over.roles[id]) ? 'named' : ''}>
-                  <Token player={byId.get(id)} />
+                <li key={id} className={['mirMadan', 'mirJafar'].includes(over.characters[id]) ? 'named' : ''}>
+                  <CardThumb character={over.characters[id]} />
                   <span className="player-text">
                     <span className="player-name">{byId.get(id).name}{id === state.me && <span className="you"> (you)</span>}</span>
-                    <span className="player-note">{ROLES[over.roles[id]].en}</span>
+                    <span className="player-note"><span lang="bn">{CHARACTERS[over.characters[id]].bn}</span></span>
                   </span>
                 </li>
               ))}

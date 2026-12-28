@@ -40,9 +40,9 @@ function Rosette() {
   );
 }
 
-const MOTIFS = { success: Lotus, betrayal: Dagger, back: Rosette };
+const MOTIFS = { success: Lotus, betrayal: Dagger, back: Rosette, nawab: Rosette, eic: Rosette };
 
-/** face: 'success' (lotus), 'betrayal' (dagger) or 'back' (face down). */
+/** face: 'success' (lotus), 'betrayal' (dagger), 'back' (face down), or a loyalty card: 'nawab', 'eic'. */
 export default function Disc({ face, className = '' }) {
   const Motif = MOTIFS[face];
   return (

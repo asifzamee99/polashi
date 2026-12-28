@@ -5,6 +5,8 @@ room and shares the link; everyone else opens it and types a name. No accounts, 
 
 One Node service does everything: it serves the page and runs the game.
 
+It follows the final edition rulebook: ten character cards, four optional special characters, and the Spy variant.
+
 ## Put it online
 
 You need a free [GitHub](https://github.com) account to hold the code, and one of the hosts below to run it.
@@ -116,11 +118,35 @@ to every player for anything they should not know.
   game from the menu and go back to the lobby.
 - **Rooms close** after two hours without any action.
 
+## Characters and variants
+
+Mir Madan and Mir Jafar are in every game. In the lobby, the host can switch on any of these:
+
+| Character | Side | Power |
+|---|---|---|
+| Mohan Lal | Nawab | Knows who Mir Madan is |
+| Rai Durlabh | Company | Hidden from Mir Madan |
+| Umichand | Company | Known to the Company, but does not know them |
+| Ghoseti Begum | Company | Looks like Mir Madan to Mohan Lal |
+
+The Company has room for one of its special characters with 5 or 6 players, two with 7 to 9, and three with 10.
+The other seats go to Siraj-ud-Daulah, Lutfunnisa, de Bussy and Saint Frais, who have no power. When those run
+out, a switched-off character is dealt as a plain one, and the game says so on the card.
+
+**Spy variant.** After chapters 2, 3 and 4 the Spy checks one player's side. The rulebook recommends it for 7 or
+more players, and it favours the Nawab. If the Spy is offline the host can skip that check; if the player being
+checked is offline, the host can have the true card given back for them.
+
+The card pictures belong to the makers of the board game. Ask them before using this beyond your own friends.
+
 ## How the code is laid out
 
 ```
 server/
-  rules.js     factions, team sizes, the two-betrayal chapter
+  rules.js     characters, factions, team sizes, the two-betrayal chapter
+  deal.js      which characters are in, and who gets which
+  reveal.js    the night: what each character learns
+  spy.js       the Spy variant
   game.js      the state machine; no networking in it
   view.js      what one player is allowed to see (all secrecy lives here)
   rooms.js     rooms, seats, tokens, host handover, clean-up
@@ -129,11 +155,12 @@ server/
   index.js     Express, Socket.io, timers
 client/src/
   net.js       the connection, reconnecting, saved seats
-  text.js      role and side wording
+  text.js      character and side wording
+  cards/       the ten character cards, full size and small
   components/  one file per part of the screen
   styles.css
 scripts/       dev server and bots
-test/          rules tests and full online games
+test/          rules, characters, Spy, and full online games
 ```
 
 ### How secrets are kept

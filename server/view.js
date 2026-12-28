@@ -1,25 +1,37 @@
 // Builds what one player is allowed to see. This is the only place where game
 // state is turned into something that leaves the server, so secrecy lives here.
 
-import { factionOf, pileOutcome, senapatiId, teamSize, turnKey } from './game.js';
+import { READY, checkedChapter, factionOf, pileOutcome, senapatiId, teamSize, turnKey } from './game.js';
+import { knowledgeOf } from './reveal.js';
 import {
   FACTIONS,
   FLIP_MS,
   MAX_FAILED_PROPOSALS,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  OPTIONAL_POWERS,
+  SPY_PLAYERS,
   TEAM_SIZES,
   betrayalsNeeded,
+  overfullSide,
+  roomForPowers,
 } from './rules.js';
 
 export function viewFor(room, meId) {
   const { game } = room;
+  const count = room.players.size;
   return {
     code: room.code,
     phase: game ? game.phase : 'lobby',
     hostId: room.hostId,
     me: meId,
-    split: FACTIONS[room.players.size] ?? null,
+    split: FACTIONS[count] ?? null,
+    options: room.options,
+    // For the lobby: how many optional characters fit, and whether too many are on.
+    fit: FACTIONS[count]
+      ? { room: roomForPowers(count), overfull: overfullSide(count, room.options) }
+      : null,
+    spyPlayers: SPY_PLAYERS,
     limits: { min: MIN_PLAYERS, max: MAX_PLAYERS },
     players: [...room.players.values()].map((p) => ({
       id: p.id,
@@ -35,6 +47,7 @@ function gameView(game, meId) {
   const { phase } = game;
   const view = {
     order: game.order,
+    options: game.options,
     factions: FACTIONS[count],
     chapter: game.chapter,
     attempt: game.attempt,
@@ -54,7 +67,7 @@ function gameView(game, meId) {
     my: privateKnowledge(game, meId),
   };
 
-  if (phase === 'reveal') view.done = [...game.ready];
+  if (phase === 'reveal') view.done = game.order.filter((id) => game.stages.get(id) === READY);
   // Who has voted or played is public. What they chose is not.
   if (phase === 'vote') {
     view.done = [...game.votes.keys()];
@@ -69,25 +82,42 @@ function gameView(game, meId) {
       elapsedMs: Date.now() - game.phaseStartedAt,
     };
   }
+  if (game.spy) {
+    // Who checked whom happens in the open. What came back is told to that Spy alone.
+    view.spy = {
+      holder: game.spy.holder,
+      spies: game.spy.spies,
+      target: game.spy.target,
+      afterChapter: phase.startsWith('spy') ? checkedChapter(game) : null,
+      checks: game.spy.checks.map(({ chapter, spyId, targetId }) => ({ chapter, spyId, targetId })),
+    };
+  }
   if (phase === 'over') {
     view.over = {
       ...game.result,
       accusedId: game.accusedId,
-      roles: Object.fromEntries(game.roles),
+      characters: Object.fromEntries(game.characters),
     };
   }
   return view;
 }
 
-/** A player's own role, plus the people that role is allowed to recognise. */
+/** A player's own card, and only once they have reached that step, what it lets them know. */
 function privateKnowledge(game, meId) {
-  const role = game.roles.get(meId);
-  const faction = factionOf(game, meId);
-  const seesEic = role === 'mirMadan' || faction === 'eic';
-  return {
-    role,
-    faction,
-    // Ids only. Mir Madan is not told which of them is Mir Jafar, and nor is the EIC.
-    eic: seesEic ? game.order.filter((id) => id !== meId && factionOf(game, id) === 'eic') : null,
+  const character = game.characters.get(meId);
+  const stage = game.phase === 'reveal' ? game.stages.get(meId) : READY;
+  const my = {
+    stage,
+    character,
+    faction: factionOf(game, meId),
+    // False when the card shows a power that the host left switched off.
+    power: !OPTIONAL_POWERS.includes(character) || game.options[character],
+    known: stage >= 2 ? knowledgeOf(game, meId) : null,
   };
+  if (game.spy) {
+    my.checks = game.spy.checks
+      .filter((c) => c.spyId === meId)
+      .map(({ chapter, targetId, faction }) => ({ chapter, targetId, faction }));
+  }
+  return my;
 }

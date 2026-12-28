@@ -30,22 +30,47 @@ export function betrayalsNeeded(playerCount, chapter) {
   return chapter === 4 && playerCount >= 7 ? 2 : 1;
 }
 
-export const ROLE_FACTION = {
+/** The ten character cards, and the side each one is on. */
+export const CHARACTERS = {
   mirMadan: 'nawab',
-  loyalist: 'nawab',
+  mohanLal: 'nawab',
+  siraj: 'nawab',
+  lutfunnisa: 'nawab',
+  deBussy: 'nawab',
+  saintFrais: 'nawab',
   mirJafar: 'eic',
-  conspirator: 'eic',
+  raiDurlabh: 'eic',
+  umichand: 'eic',
+  ghosetiBegum: 'eic',
 };
 
-/** The unshuffled list of roles for a table of this size. */
-export function rolesFor(playerCount) {
+/** Characters whose power the host can switch on. Mir Madan and Mir Jafar always have theirs. */
+export const OPTIONAL_POWERS = ['mohanLal', 'raiDurlabh', 'umichand', 'ghosetiBegum'];
+
+export const defaultOptions = () => ({
+  mohanLal: false,
+  raiDurlabh: false,
+  umichand: false,
+  ghosetiBegum: false,
+  spy: false,
+});
+
+/** The Spy variant: checks happen after these chapters, and it suits tables of this size. */
+export const SPY_CHAPTERS = [2, 3, 4];
+export const MAX_SPIES = 3;
+export const SPY_PLAYERS = 7;
+
+/** How many optional characters each side has room for beside Mir Madan and Mir Jafar. */
+export function roomForPowers(playerCount) {
   const { nawab, eic } = FACTIONS[playerCount];
-  return [
-    'mirMadan',
-    ...Array(nawab - 1).fill('loyalist'),
-    'mirJafar',
-    ...Array(eic - 1).fill('conspirator'),
-  ];
+  return { nawab: nawab - 1, eic: eic - 1 };
+}
+
+/** The side that has more characters switched on than seats, or null if everyone fits. */
+export function overfullSide(playerCount, options) {
+  const room = roomForPowers(playerCount);
+  const on = (side) => OPTIONAL_POWERS.filter((c) => options[c] && CHARACTERS[c] === side).length;
+  return ['nawab', 'eic'].find((side) => on(side) > room[side]) ?? null;
 }
 
 /** Time given to turning over one card when a chapter is revealed. */

@@ -13,6 +13,7 @@ export default function History({ state }) {
     <div className="history">
       {numbers.map((n) => {
         const done = game.chapters.find((c) => c.chapter === n);
+        const check = game.spy?.checks.find((c) => c.chapter === n);
         return (
           <section key={n}>
             <h3>
@@ -26,6 +27,11 @@ export default function History({ state }) {
                   {count(done.successes, 'success', 'successes')}, {count(done.betrayals, 'betrayal')}
                 </span>
               </div>
+            )}
+            {check && (
+              <p className="history-spy">
+                Afterwards the Spy, <b>{names.get(check.spyId)}</b>, checked <b>{names.get(check.targetId)}</b>.
+              </p>
             )}
             <ol className="history-votes">
               {game.proposals.filter((p) => p.chapter === n).map((p) => (

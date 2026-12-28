@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { io } from 'socket.io-client';
 import { buildServer } from '../server/index.js';
+import { CHARACTERS } from '../server/rules.js';
+import { expectedKnowledge } from './oracle.js';
 
 let server;
 let url;
@@ -50,23 +52,26 @@ async function table(n) {
   return { clients, code: made.code };
 }
 
+const NAMES = /mirMadan|mohanLal|siraj|lutfunnisa|deBussy|saintFrais|mirJafar|raiDurlabh|umichand|ghosetiBegum/;
+
 /** What a message may reveal, given who received it. `truth` is the server's own copy. */
-function audit(state, truth) {
+function audit(state, truth, options) {
   const { game, me, phase } = state;
   if (!game) return;
-  const role = truth.get(me);
-  const isEic = (r) => r === 'mirJafar' || r === 'conspirator';
-  assert.equal(game.my.role, role);
-  if (role === 'loyalist') assert.equal(game.my.eic, null);
+  assert.equal(game.my.character, truth.get(me));
+  // Knowledge arrives with the second step, and is exactly what the rules allow.
+  if (game.my.stage < 2) assert.equal(game.my.known, null);
   else {
-    const expected = [...truth].filter(([id, r]) => id !== me && isEic(r)).map(([id]) => id);
-    assert.deepEqual([...game.my.eic].sort(), expected.sort());
+    const got = game.my.known.map((k) => [k.id, k.as]).sort();
+    assert.deepEqual(got, expectedKnowledge(truth, options, me).sort());
   }
-  // Role names may appear once (their own) until the game is over.
+  // Set aside what is mine, and what is public: which powers are on. No character may be named elsewhere.
   if (phase !== 'over') {
+    const { my, options: shared, ...rest } = game;
+    assert.deepEqual(shared, options);
+    assert.doesNotMatch(JSON.stringify(rest), NAMES);
+    assert.doesNotMatch(JSON.stringify(state.players), NAMES);
     assert.equal(game.over, undefined);
-    const words = JSON.stringify(state).match(/mirMadan|mirJafar|loyalist|conspirator/g);
-    assert.deepEqual(words, [role]);
   }
   // Nothing about a vote in progress beyond who is done and my own choice.
   if (phase === 'vote') {
@@ -83,22 +88,34 @@ function audit(state, truth) {
     assert.deepEqual(Object.keys(c).sort(), ['betrayals', 'chapter', 'pile', 'successes', 'team', 'winner']);
     assert.ok(c.pile.every((card) => card === 'success' || card === 'betrayal'));
   }
+  // Spy: everyone may know who was checked, only that Spy what came back.
+  if (options.spy) {
+    for (const c of game.spy.checks) assert.deepEqual(Object.keys(c).sort(), ['chapter', 'spyId', 'targetId']);
+    const mine = game.spy.checks.filter((c) => c.spyId === me).length;
+    assert.equal(game.my.checks.length, mine);
+  } else assert.equal(game.spy, undefined);
   assert.equal(JSON.stringify(state).includes('token'), false);
 }
 
-async function playGame(n, betrayRate) {
+const POWERS = ['mohanLal', 'raiDurlabh', 'umichand', 'ghosetiBegum'];
+
+async function playGame(n, betrayRate, on = []) {
   const { clients, code } = await table(n);
   const [host] = clients;
-  assert.ok((await host.send('host:start')).ok);
+  const options = Object.fromEntries([...POWERS, 'spy'].map((name) => [name, on.includes(name)]));
+  for (const name of on) assert.ok((await host.send('host:option', { name, on: true })).ok);
+  const started = await host.send('host:start');
+  assert.ok(started.ok, started.error);
   await host.until((s) => s.phase === 'reveal');
-  const truth = new Map(server.store.get(code).game.roles);
+  const truth = new Map(server.store.get(code).game.characters);
 
   await Promise.all(clients.map((c) => c.until((s) => s.phase === 'reveal')));
-  await Promise.all(clients.map((c) => c.send('game:ready')));
+  for (const from of [0, 1, 2]) await Promise.all(clients.map((c) => c.send('game:reveal', { from })));
 
   let refused = 0;
+  let checks = 0;
   for (let guard = 0; guard < 200; guard++) {
-    const s = await host.until((x) => ['propose', 'vote', 'mission', 'assassinate', 'over'].includes(x.phase));
+    const s = await host.until((x) => ['propose', 'vote', 'mission', 'spyChoose', 'spyReturn', 'spyLook', 'assassinate', 'over'].includes(x.phase));
     if (s.phase === 'over') break;
     const key = `${s.phase}${s.game.turn}`;
     const { game } = s;
@@ -112,7 +129,7 @@ async function playGame(n, betrayRate) {
     } else if (s.phase === 'mission') {
       for (const id of game.team) {
         const c = of(id);
-        const eic = ['mirJafar', 'conspirator'].includes(truth.get(id));
+        const eic = CHARACTERS[truth.get(id)] === 'eic';
         if (!eic) {
           const res = await c.send('game:card', { card: 'betrayal', turn: game.turn });
           assert.equal(res.code, 'LOYAL');
@@ -121,10 +138,21 @@ async function playGame(n, betrayRate) {
         const card = eic && Math.random() < betrayRate ? 'betrayal' : 'success';
         assert.ok((await c.send('game:card', { card, turn: game.turn })).ok);
       }
+    } else if (s.phase === 'spyChoose') {
+      const target = game.order.find((id) => !game.spy.spies.includes(id));
+      assert.ok((await of(game.spy.holder).send('game:spyChoose', { id: target })).ok);
+    } else if (s.phase === 'spyReturn') {
+      const c = of(game.spy.target);
+      const card = CHARACTERS[truth.get(game.spy.target)];
+      assert.equal((await c.send('game:spyReturn', { card: card === 'eic' ? 'nawab' : 'eic' })).code, 'WRONG_LOYALTY');
+      assert.ok((await c.send('game:spyReturn', { card })).ok);
+      checks++;
+    } else if (s.phase === 'spyLook') {
+      await of(game.spy.holder).send('game:spyDone');
     } else {
       for (const c of clients) {
         const role = truth.get(c.state.me);
-        const target = [...truth].find(([, r]) => r === 'loyalist')[0];
+        const target = [...truth].find(([, r]) => r === 'mirMadan')[0];
         if (role !== 'mirJafar') {
           assert.equal((await c.send('game:accuse', { id: target })).code, 'NOT_MIR_JAFAR');
         }
@@ -137,14 +165,14 @@ async function playGame(n, betrayRate) {
   }
   await Promise.all(clients.map((c) => c.until((s) => s.phase === 'over')));
   let seen = 0;
-  for (const c of clients) for (const s of c.states) { audit(s, truth); seen++; }
-  assert.deepEqual(new Map(Object.entries(host.state.game.over.roles)), truth);
+  for (const c of clients) for (const s of c.states) { audit(s, truth, options); seen++; }
+  assert.deepEqual(new Map(Object.entries(host.state.game.over.characters)), truth);
 
   assert.ok((await host.send('host:lobby')).ok);
   await Promise.all(clients.map((c) => c.until((s) => s.phase === 'lobby')));
   assert.equal(host.state.players.length, n);
   clients.forEach((c) => c.socket.close());
-  return { seen, refused };
+  return { seen, refused, checks };
 }
 
 for (let n = 5; n <= 10; n++) {
@@ -156,6 +184,40 @@ for (let n = 5; n <= 10; n++) {
     }
   });
 }
+
+// Each set fits the table. Together they cover every power, alone and combined.
+const SETS = [
+  [5, ['mohanLal', 'ghosetiBegum']],
+  [6, ['raiDurlabh']],
+  [7, ['umichand', 'mohanLal', 'spy']],
+  [8, ['ghosetiBegum', 'raiDurlabh', 'mohanLal', 'spy']],
+  [9, ['spy']],
+  [10, ['mohanLal', 'raiDurlabh', 'umichand', 'ghosetiBegum', 'spy']],
+];
+for (const [n, on] of SETS) {
+  test(`${n} players with ${on.join(', ')}: complete games with no secret in any message`, async () => {
+    let checks = 0;
+    for (const rate of [0.2, 0.5, 0.5]) checks += (await playGame(n, rate, on)).checks;
+    if (on.includes('spy')) assert.ok(checks >= 3, 'every game gets at least one check');
+    else assert.equal(checks, 0);
+  });
+}
+
+test('lobby options: host only, lobby only, and too many are refused', async () => {
+  const { clients } = await table(5);
+  const [host, guest] = clients;
+  assert.equal((await guest.send('host:option', { name: 'spy', on: true })).code, 'NOT_HOST');
+  assert.equal((await host.send('host:option', { name: '__proto__', on: true })).code, 'BAD_OPTION');
+  assert.equal((await host.send('host:option', { name: 'spy', on: 'yes' })).code, 'BAD_OPTION');
+  await host.send('host:option', { name: 'umichand', on: true });
+  await host.send('host:option', { name: 'raiDurlabh', on: true });
+  await guest.until((s) => s.fit.overfull === 'eic');
+  assert.equal((await host.send('host:start')).code, 'TOO_MANY_POWERS');
+  await host.send('host:option', { name: 'raiDurlabh', on: false });
+  assert.ok((await host.send('host:start')).ok);
+  assert.equal((await host.send('host:option', { name: 'spy', on: true })).code, 'IN_PROGRESS');
+  clients.forEach((c) => c.socket.close());
+});
 
 test('a dropped player comes back to the same role, vote and seat', async () => {
   const { clients, code } = await table(5);
@@ -212,7 +274,7 @@ test('host tools: kick, handover, absent Senapati, and only for the host', async
 
 test('malformed messages do not hurt the server', async () => {
   const c = new Client();
-  for (const event of ['room:create', 'room:join', 'room:resume', 'room:peek', 'game:vote', 'host:kick']) {
+  for (const event of ['room:create', 'room:join', 'room:resume', 'room:peek', 'game:vote', 'host:kick', 'host:option', 'game:spyChoose']) {
     for (const junk of [null, 5, 'x', [], { name: {}, code: {}, token: [] }]) {
       const res = await c.send(event, junk);
       assert.equal(res.ok, false);

@@ -28,7 +28,7 @@ export function startBot({ url, code, name, delay = 900 }) {
     const { game, me, phase } = state;
     if (!game) return;
     const { turn } = game;
-    if (phase === 'reveal') socket.emit('game:ready', {});
+    if (phase === 'reveal') for (const from of [0, 1, 2]) socket.emit('game:reveal', { from });
     if (phase === 'propose' && game.senapatiId === me) {
       const others = game.order.filter((id) => id !== me).sort(() => Math.random() - 0.5);
       socket.emit('game:propose', { team: [me, ...others].slice(0, game.teamSize) });
@@ -38,10 +38,17 @@ export function startBot({ url, code, name, delay = 900 }) {
       const betray = game.my.faction === 'eic' && Math.random() < 0.7;
       socket.emit('game:card', { card: betray ? 'betrayal' : 'success', turn });
     }
-    if (phase === 'assassinate' && game.my.role === 'mirJafar') {
-      const targets = game.order.filter((id) => id !== me && !game.my.eic.includes(id));
+    if (phase === 'assassinate' && game.my.character === 'mirJafar') {
+      const company = game.my.known.map((k) => k.id);
+      const targets = game.order.filter((id) => id !== me && !company.includes(id));
       socket.emit('game:accuse', { id: pick(targets) });
     }
+    if (phase === 'spyChoose' && game.spy.holder === me) {
+      const targets = game.order.filter((id) => !game.spy.spies.includes(id));
+      socket.emit('game:spyChoose', { id: pick(targets) });
+    }
+    if (phase === 'spyReturn' && game.spy.target === me) socket.emit('game:spyReturn', { card: game.my.faction });
+    if (phase === 'spyLook' && game.spy.holder === me) socket.emit('game:spyDone', {});
   };
 
   socket.on('connect', enter);

@@ -1,12 +1,13 @@
 // What the middle of the table shows in each phase, together with the player list.
 import { useEffect, useState } from 'react';
 import { act } from '../net.js';
-import { SIDES, bn, count } from '../text.js';
+import { SIDES, bn, count, nightSteps } from '../text.js';
+import { CardBack, preloadCard } from './Card.jsx';
 import Disc from './Disc.jsx';
 import Players from './Players.jsx';
 import { RoleDetails } from './Role.jsx';
 
-function Panel({ bnTitle, children }) {
+export function Panel({ bnTitle, children }) {
   return (
     <section className="panel">
       <h2 lang="bn">{bnTitle}</h2>
@@ -15,11 +16,11 @@ function Panel({ bnTitle, children }) {
   );
 }
 
-const useNames = (state) => (id) => state.players.find((p) => p.id === id)?.name;
-const isHost = (state) => state.hostId === state.me;
+export const useNames = (state) => (id) => state.players.find((p) => p.id === id)?.name;
+export const isHost = (state) => state.hostId === state.me;
 
 /** Blocks double taps while an answer is on its way. */
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false);
   const run = async (event, data) => {
     if (busy) return;
@@ -30,45 +31,57 @@ function useAction() {
   return [busy, run];
 }
 
+/** The night. Each player takes these steps alone; the server sends what they know at step 2. */
 export function Reveal({ state }) {
   const { game } = state;
+  const { my } = game;
   const [open, setOpen] = useState(false);
-  const [seen, setSeen] = useState(false);
   const [busy, run] = useAction();
-  const ready = game.done.includes(state.me);
+  const waiting = game.order.length - game.done.length;
+  const next = () => run('game:reveal', { from: my.stage });
+
+  useEffect(() => preloadCard(my.character), [my.character]);
+  // Each step starts at the top, where the card and what it knows are.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [my.stage]);
   useEffect(() => {
     const hide = () => setOpen(false);
     window.addEventListener('blur', hide);
     return () => window.removeEventListener('blur', hide);
   }, []);
-  const waiting = game.order.length - game.done.length;
+
+  const turn = () => {
+    setOpen(!open);
+    if (my.stage === 0) next();
+  };
 
   return (
     <>
       <Panel bnTitle="তোমার পরিচয়">
-        {!ready ? (
+        {my.stage < 3 ? (
           <>
-            <p>Make sure nobody can see your screen, then turn your card over.</p>
-            <button
-              type="button"
-              className={open ? 'role-card open' : 'role-card'}
-              aria-expanded={open}
-              onClick={() => { setOpen(!open); setSeen(true); }}
-            >
-              {open ? <RoleDetails state={state} /> : <Disc face="back" />}
-              <span className="role-card-hint">{open ? 'Tap to hide' : 'Tap to see your role'}</span>
+            {!open && <p>Make sure nobody can see your screen, then turn your card over.</p>}
+            <button type="button" className={open ? 'role-card open' : 'role-card'} aria-expanded={open} onClick={turn}>
+              {open ? <RoleDetails state={state} /> : <CardBack />}
+              <span className="role-card-hint">{open ? 'Tap to hide' : 'Tap to see your card'}</span>
             </button>
-            <button type="button" className="primary big" disabled={!seen || busy} onClick={() => run('game:ready')}>
-              I've seen my role
+            <button type="button" className="primary big" disabled={!open || my.stage === 0 || busy} onClick={next}>
+              {my.stage === 2 ? "I'm ready" : 'See what I know'}
             </button>
           </>
         ) : (
-          <p role="status">Waiting for {count(waiting, 'player')} to look at their role.</p>
+          <p role="status">You are ready. Waiting for {count(waiting, 'more player')}.</p>
         )}
-        {isHost(state) && ready && (
+        {isHost(state) && my.stage === 3 && (
           <button type="button" className="quiet" onClick={() => run('host:forceReady')}>Start without waiting</button>
         )}
       </Panel>
+      <details className="night">
+        <summary>Who learns what in this game</summary>
+        <ol>{nightSteps(game.options).map((step) => <li key={step}>{step}</li>)}</ol>
+        {game.spy && <p>{state.players.find((p) => p.id === game.spy.holder)?.name} starts as the Spy.</p>}
+      </details>
       <Players state={state} note={(id) => (game.done.includes(id) ? 'Ready' : null)} />
     </>
   );
@@ -264,7 +277,7 @@ export function Assassinate({ state }) {
   const [target, setTarget] = useState(null);
   const [busy, run] = useAction();
   const name = useNames(state);
-  if (game.my.role !== 'mirJafar') {
+  if (game.my.character !== 'mirJafar') {
     return (
       <>
         <Panel bnTitle="মীর মদন কে?">
@@ -276,7 +289,8 @@ export function Assassinate({ state }) {
       </>
     );
   }
-  const suspects = (id) => id !== state.me && !game.my.eic.includes(id);
+  const company = game.my.known.map((k) => k.id);
+  const suspects = (id) => id !== state.me && !company.includes(id);
   return (
     <>
       <Panel bnTitle="মীর মদন কে?">

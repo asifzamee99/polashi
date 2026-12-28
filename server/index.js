@@ -3,17 +3,22 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
+import { GameError } from './errors.js';
 import {
-  GameError,
   accuse,
   advance,
   castVote,
   forceReady,
-  markReady,
+  nextRevealStage,
   playCard,
   proposeTeam,
   senapatiId,
   skipSenapati,
+  spyChoose,
+  spyDone,
+  spyReturn,
+  spySkip,
+  spyWaitsFor,
 } from './game.js';
 import { limiter } from './limiter.js';
 import { RoomStore } from './rooms.js';
@@ -25,6 +30,7 @@ const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 // How long results stay up before the game moves on by itself.
 const VOTE_RESULT_MS = 9000;
 const AFTER_FLIPS_MS = 7000;
+const SPY_LOOK_MS = 30_000;
 
 export function buildServer(options = {}) {
   const {
@@ -97,9 +103,11 @@ export function buildServer(options = {}) {
     let delay;
     if (game?.phase === 'voteResult') delay = VOTE_RESULT_MS;
     else if (game?.phase === 'missionResult') delay = game.pile.length * FLIP_MS + AFTER_FLIPS_MS;
+    else if (game?.phase === 'spyLook') delay = SPY_LOOK_MS;
     else return;
     room.timer = setTimeout(() => {
-      advance(game);
+      if (game.phase === 'spyLook') spyDone(game);
+      else advance(game);
       update(room);
     }, delay * pace);
   }
@@ -279,6 +287,8 @@ export function buildServer(options = {}) {
       room.hostId = id;
     });
 
+    host('host:option', ({ name, on: value }, room) => store.setOption(room, name, value));
+
     host('host:start', (_, room) => store.startGame(room));
 
     host('host:forceReady', (_, room) => {
@@ -293,6 +303,15 @@ export function buildServer(options = {}) {
         throw new GameError('ONLINE', 'The Senapati is online. Give them a moment.');
       }
       skipSenapati(game);
+    });
+
+    host('host:skipSpy', (_, room) => {
+      const waiting = room.game && spyWaitsFor(room.game);
+      if (!waiting) throw new GameError('WRONG_PHASE', 'The game has already moved on.');
+      if (room.players.get(waiting).sockets.size) {
+        throw new GameError('ONLINE', 'That player is online. Give them a moment.');
+      }
+      spySkip(room.game);
     });
 
     host('host:continue', ({ phase }, room) => {
@@ -315,11 +334,14 @@ export function buildServer(options = {}) {
 
     // Playing
 
-    playing('game:ready', (_, game, me) => markReady(game, me));
+    playing('game:reveal', ({ from }, game, me) => nextRevealStage(game, me, from));
     playing('game:propose', ({ team }, game, me) => proposeTeam(game, me, team));
     playing('game:vote', ({ approve, turn }, game, me) => castVote(game, me, approve, turn));
     playing('game:card', ({ card, turn }, game, me) => playCard(game, me, card, turn));
     playing('game:accuse', ({ id }, game, me) => accuse(game, me, id));
+    playing('game:spyChoose', ({ id }, game, me) => spyChoose(game, me, id));
+    playing('game:spyReturn', ({ card }, game, me) => spyReturn(game, me, card));
+    playing('game:spyDone', (_, game, me) => spyDone(game, me));
 
     socket.on('disconnect', () => detach(socket));
   });
