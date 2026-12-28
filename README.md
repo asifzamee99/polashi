@@ -118,6 +118,15 @@ to every player for anything they should not know.
   game from the menu and go back to the lobby.
 - **Rooms close** after two hours without any action.
 
+## What everyone can see
+
+- **Every vote, by name**, as soon as the last one is in. The latest vote stays on screen until the next.
+- **Chapter notes:** who went on each chapter, which side won, and how many betrayals there were.
+- **Notes** in the bottom bar opens all of it, chapter by chapter.
+
+Who played which card is never shown or stored. While a chapter is being played, only the number of cards still
+missing is shown: the Nawab's side has nothing to decide, so a slow player would otherwise look suspicious.
+
 ## Characters and variants
 
 Mir Madan and Mir Jafar are in every game. In the lobby, the host can switch on any of these:
@@ -160,7 +169,7 @@ client/src/
   components/  one file per part of the screen
   styles.css
 scripts/       dev server and bots
-test/          rules, characters, Spy, and full online games
+test/          rules, characters, Spy, privacy, and full online games
 ```
 
 ### How secrets are kept

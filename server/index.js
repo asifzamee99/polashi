@@ -28,7 +28,7 @@ import { viewFor } from './view.js';
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
 // How long results stay up before the game moves on by itself.
-const VOTE_RESULT_MS = 9000;
+const VOTE_RESULT_MS = 20_000; // long enough to read ten names; the host can move on sooner
 const AFTER_FLIPS_MS = 7000;
 const SPY_LOOK_MS = 30_000;
 

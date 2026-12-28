@@ -67,13 +67,18 @@ function gameView(game, meId) {
     my: privateKnowledge(game, meId),
   };
 
-  if (phase === 'reveal') view.done = game.order.filter((id) => game.stages.get(id) === READY);
-  // Who has voted or played is public. What they chose is not.
+  // How many people the table waits for, not who. The Nawab's side has nothing to decide on a
+  // chapter, and some characters have more to read, so a slow player would give something away.
+  if (phase === 'reveal') view.waiting = game.order.filter((id) => game.stages.get(id) !== READY).length;
+  // Votes are for everyone to compare, so who has voted is public. How they voted waits for the last one.
   if (phase === 'vote') {
     view.done = [...game.votes.keys()];
     view.myVote = game.votes.get(meId) ?? null;
   }
-  if (phase === 'mission') view.done = [...game.cards.keys()];
+  if (phase === 'mission') {
+    view.waiting = game.team.length - game.cards.size;
+    view.my.played = game.cards.has(meId);
+  }
   if (phase === 'missionResult') {
     view.reveal = {
       pile: game.pile,

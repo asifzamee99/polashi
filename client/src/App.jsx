@@ -8,6 +8,7 @@ import Hud from './components/Hud.jsx';
 import Lobby from './components/Lobby.jsx';
 import { Assassinate, Mission, MissionResult, Propose, Reveal, Vote, VoteResult } from './components/Phases.jsx';
 import { RolePeek } from './components/Role.jsx';
+import { ChapterNotes, LastVote } from './components/Notes.jsx';
 import RoomMenu from './components/RoomMenu.jsx';
 import { SpyChoose, SpyLook, SpyReturn } from './components/SpyPhases.jsx';
 
@@ -27,11 +28,12 @@ const PHASES = {
 /** True when the table is waiting for this player. */
 function myTurn({ game, me, phase }) {
   if (!game) return false;
-  if (phase === 'reveal' || phase === 'vote') return !game.done.includes(me);
+  if (phase === 'reveal') return game.my.stage < 3;
+  if (phase === 'vote') return !game.done.includes(me);
   if (phase === 'propose') return game.senapatiId === me;
   if (phase === 'spyChoose' || phase === 'spyLook') return game.spy.holder === me;
   if (phase === 'spyReturn') return game.spy.target === me;
-  if (phase === 'mission') return game.team.includes(me) && !game.done.includes(me);
+  if (phase === 'mission') return game.team.includes(me) && !game.my.played;
   return false;
 }
 
@@ -105,15 +107,22 @@ function Room({ net, state }) {
         {/* The key gives each round a fresh screen: no leftover choices. */}
         {playing && <Phase key={`${phase}${game.turn}${game.senapatiId}`} state={state} />}
       </main>
+      {playing && phase !== 'reveal' && (
+        <aside className="side" aria-label="Notes">
+          <ChapterNotes state={state} />
+          {/* While a vote is being shown, it already fills the middle of the table. */}
+          {phase !== 'voteResult' && <LastVote state={state} />}
+        </aside>
+      )}
       {/* The card has its own place on screen until this player is ready. */}
       {playing && (phase !== 'reveal' || game.my.stage === 3) && (
-        <nav className="bottombar" aria-label="Your role and the vote history">
+        <nav className="bottombar" aria-label="Your card and the notes">
           <RolePeek state={state} />
-          <button type="button" onClick={() => setDrawer(true)}>History</button>
+          <button type="button" onClick={() => setDrawer(true)}>Notes</button>
         </nav>
       )}
       {drawer && playing && (
-        <Dialog title="Vote history" onClose={() => setDrawer(false)}><History state={state} /></Dialog>
+        <Dialog title="Chapters and votes" onClose={() => setDrawer(false)}><History state={state} /></Dialog>
       )}
       {menu && <RoomMenu state={state} onClose={() => setMenu(false)} />}
     </div>

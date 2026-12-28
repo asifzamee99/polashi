@@ -81,7 +81,8 @@ function audit(state, truth, options) {
   }
   if (phase === 'mission') {
     for (const key of ['cards', 'pile', 'reveal']) assert.equal(key in game, false);
-    assert.ok(game.done.every((d) => typeof d === 'string'));
+    assert.equal('done' in game, false, 'who has played is not shown, only how many');
+    assert.equal(typeof game.waiting, 'number');
   }
   // Finished chapters hold a pile and a team, and never a link between the two.
   for (const c of game.chapters) {

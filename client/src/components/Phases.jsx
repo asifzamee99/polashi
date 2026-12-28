@@ -6,6 +6,7 @@ import { CardBack, preloadCard } from './Card.jsx';
 import Disc from './Disc.jsx';
 import Players from './Players.jsx';
 import { RoleDetails } from './Role.jsx';
+import VoteBoard from './VoteBoard.jsx';
 
 export function Panel({ bnTitle, children }) {
   return (
@@ -37,7 +38,7 @@ export function Reveal({ state }) {
   const { my } = game;
   const [open, setOpen] = useState(false);
   const [busy, run] = useAction();
-  const waiting = game.order.length - game.done.length;
+  const { waiting } = game;
   const next = () => run('game:reveal', { from: my.stage });
 
   useEffect(() => preloadCard(my.character), [my.character]);
@@ -82,7 +83,7 @@ export function Reveal({ state }) {
         <ol>{nightSteps(game.options).map((step) => <li key={step}>{step}</li>)}</ol>
         {game.spy && <p>{state.players.find((p) => p.id === game.spy.holder)?.name} starts as the Spy.</p>}
       </details>
-      <Players state={state} note={(id) => (game.done.includes(id) ? 'Ready' : null)} />
+      <Players state={state} />
     </>
   );
 }
@@ -169,6 +170,7 @@ export function VoteResult({ state }) {
   const { game } = state;
   const last = game.proposals.at(-1);
   const [busy, run] = useAction();
+  const name = useNames(state);
   const lost = !last.approved && game.failedProposals >= game.maxFailed;
   return (
     <>
@@ -178,7 +180,10 @@ export function VoteResult({ state }) {
           {last.yes} yes to {last.no} no.{' '}
           {last.approved ? 'The chapter begins next.' : lost ? 'That was the fifth rejection.' : 'The Senapati token moves to the next player.'}
         </p>
-        <TeamLine state={state} />
+        <VoteBoard state={state} proposal={last} />
+        <p className="muted">
+          {name(last.senapatiId)} proposed {last.team.map(name).join(', ')} for chapter {last.chapter}.
+        </p>
         {isHost(state) && (
           <button type="button" disabled={busy} onClick={() => run('host:continue', { phase: 'voteResult' })}>Continue</button>
         )}
@@ -192,9 +197,9 @@ export function Mission({ state }) {
   const { game } = state;
   const [busy, run] = useAction();
   const onTeam = game.team.includes(state.me);
-  const played = game.done.includes(state.me);
+  const { played } = game.my;
   const loyal = game.my.faction === 'nawab';
-  const waiting = game.team.length - game.done.length;
+  const { waiting } = game;
   const need = game.track[game.chapter - 1].betrayalsNeeded;
   const play = (card) => run('game:card', { card, turn: game.turn });
 
@@ -222,7 +227,7 @@ export function Mission({ state }) {
         )}
         {need > 1 && <p className="muted">The Company needs {need} betrayals to win this chapter.</p>}
       </Panel>
-      <Players state={state} note={(id) => (!game.team.includes(id) ? null : game.done.includes(id) ? 'Card played' : 'On the team')} />
+      <Players state={state} note={(id) => (game.team.includes(id) ? 'On the team' : null)} />
     </>
   );
 }

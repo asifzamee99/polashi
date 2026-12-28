@@ -1,5 +1,6 @@
 import { SIDES, bn, count } from '../text.js';
 import Disc from './Disc.jsx';
+import VoteBoard from './VoteBoard.jsx';
 
 /** Every resolved proposal and chapter so far, newest chapter first. */
 export default function History({ state }) {
@@ -28,6 +29,7 @@ export default function History({ state }) {
                 </span>
               </div>
             )}
+            {done && <p className="history-team"><b>Team:</b> {list(done.team)}</p>}
             {check && (
               <p className="history-spy">
                 Afterwards the Spy, <b>{names.get(check.spyId)}</b>, checked <b>{names.get(check.targetId)}</b>.
@@ -42,10 +44,7 @@ export default function History({ state }) {
                       {p.approved ? 'Approved' : 'Rejected'}, {p.yes} to {p.no}
                     </span>
                   </p>
-                  <dl>
-                    <div><dt>Yes</dt><dd>{list(game.order.filter((id) => p.votes[id])) || 'Nobody'}</dd></div>
-                    <div><dt>No</dt><dd>{list(game.order.filter((id) => !p.votes[id])) || 'Nobody'}</dd></div>
-                  </dl>
+                  <VoteBoard state={state} proposal={p} />
                 </li>
               ))}
             </ol>
