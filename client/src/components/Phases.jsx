@@ -1,6 +1,7 @@
 // What the middle of the table shows in each phase, together with the player list.
 import { useEffect, useState } from 'react';
 import { act } from '../net.js';
+import { toTop } from '../scroll.js';
 import { SIDES, bn, count, nightSteps } from '../text.js';
 import { CardBack, preloadCard } from './Card.jsx';
 import Disc from './Disc.jsx';
@@ -39,13 +40,12 @@ export function Reveal({ state }) {
   const [open, setOpen] = useState(false);
   const [busy, run] = useAction();
   const { waiting } = game;
+  const [roomy] = useState(() => matchMedia('(min-width: 64rem)').matches);
   const next = () => run('game:reveal', { from: my.stage });
 
   useEffect(() => preloadCard(my.character), [my.character]);
   // Each step starts at the top, where the card and what it knows are.
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [my.stage]);
+  useEffect(toTop, [my.stage]);
   useEffect(() => {
     const hide = () => setOpen(false);
     window.addEventListener('blur', hide);
@@ -78,7 +78,7 @@ export function Reveal({ state }) {
           <button type="button" className="quiet" onClick={() => run('host:forceReady')}>Start without waiting</button>
         )}
       </Panel>
-      <details className="night">
+      <details className="night" open={roomy}>
         <summary>Who learns what in this game</summary>
         <ol>{nightSteps(game.options).map((step) => <li key={step}>{step}</li>)}</ol>
         {game.spy && <p>{state.players.find((p) => p.id === game.spy.holder)?.name} starts as the Spy.</p>}

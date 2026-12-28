@@ -43,7 +43,7 @@ export default function Players({ state, note, mark, pick }) {
             </span>
           </>
         );
-        const className = ['player', senapati && 'is-senapati', chosen && 'is-chosen', game.team.includes(id) && 'is-team']
+        const className = ['player', senapati && 'is-senapati', chosen && 'is-chosen', game.team.includes(id) && 'is-team', stamp && `voted-${stamp}`]
           .filter(Boolean)
           .join(' ');
         return (

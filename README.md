@@ -127,6 +127,11 @@ to every player for anything they should not know.
 Who played which card is never shown or stored. While a chapter is being played, only the number of cards still
 missing is shown: the Nawab's side has nothing to decide, so a slow player would otherwise look suspicious.
 
+## Screens
+
+One set of screens, arranged three ways in `styles.css`: a single column on phones, wider rows on upright
+tablets, and from 1024 pixels wide a full-screen table with the notes on the left and the votes on the right.
+
 ## Characters and variants
 
 Mir Madan and Mir Jafar are in every game. In the lobby, the host can switch on any of these:

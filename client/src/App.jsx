@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNet } from './net.js';
+import { toTop } from './scroll.js';
 import Dialog from './components/Dialog.jsx';
 import { Gone, Home, Join, Waiting } from './components/Entry.jsx';
 import GameOver from './components/GameOver.jsx';
@@ -86,14 +87,12 @@ function Room({ net, state }) {
     };
   }, [yours, state.code]);
 
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [phase]);
+  useEffect(toTop, [phase]);
 
   const Phase = PHASES[phase];
   const playing = Boolean(Phase);
   return (
-    <div className={playing ? 'room playing' : 'room'}>
+    <div className={`room phase-${phase} ${playing ? 'playing' : ''}`}>
       <header className="topbar">
         <span className="brand" lang="bn">পলাশী</span>
         <span className="topbar-code">Room {state.code}</span>
@@ -110,8 +109,7 @@ function Room({ net, state }) {
       {playing && phase !== 'reveal' && (
         <aside className="side" aria-label="Notes">
           <ChapterNotes state={state} />
-          {/* While a vote is being shown, it already fills the middle of the table. */}
-          {phase !== 'voteResult' && <LastVote state={state} />}
+          <LastVote state={state} />
         </aside>
       )}
       {/* The card has its own place on screen until this player is ready. */}
